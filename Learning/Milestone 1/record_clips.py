@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -47,7 +48,11 @@ def play_sound(name):
 
 
 class ClipWriter:
-    """Writes one clip. It only gets its final name, and its labels, if it is kept."""
+    """Writes one clip. It only gets its final name, and its labels, if it is kept.
+
+    Saving a frame is slow enough to make the camera skip frames, so it happens on a
+    background thread. A single worker keeps the frames in order.
+    """
 
     def __init__(self, folder, frame):
         self.folder = folder
@@ -61,18 +66,28 @@ class ClipWriter:
         if not self.writer.isOpened():
             raise RuntimeError(f"Could not create {self.pending}")
         self.writer.set(cv2.VIDEOWRITER_PROP_QUALITY, 95)
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.writes = []
 
     def add(self, frame, now):
         if self.start is None:
             self.start = now
-        self.writer.write(frame)
+        self.writes.append(self.worker.submit(self.writer.write, frame))
         self.frame_times_ms.append(round((now - self.start) * 1000, 1))
 
     def seconds(self):
         return self.frame_times_ms[-1] / 1000 if self.frame_times_ms else 0.0
 
+    def fps(self):
+        seconds = self.seconds()
+        return (len(self.frame_times_ms) - 1) / seconds if seconds > 0 else 0.0
+
     def finish(self):
+        """Wait for every frame to be saved, then close the video."""
+        self.worker.shutdown(wait=True)
         self.writer.release()
+        for write in self.writes:
+            write.result()  # raises the error if a frame failed to save
 
     def keep(self, number, labels):
         name = f"{number:03d}_{labels['zone']}"
@@ -89,6 +104,7 @@ class ClipWriter:
         return name
 
     def discard(self):
+        self.worker.shutdown(wait=True, cancel_futures=True)
         self.writer.release()
         self.pending.unlink(missing_ok=True)
 
@@ -144,7 +160,7 @@ def record_session(cap, folder, clip_seconds):
                 lines = [f"Recording: {zone}", f"{clip.seconds():.1f} / {clip_seconds:.1f} s", settings]
             else:
                 colour = ORANGE
-                lines = [f"Recorded: {zone}", "k: keep   d: discard", settings]
+                lines = [f"Recorded: {zone} at {clip.fps():.0f} FPS", "k: keep   d: discard", settings]
             cv2.imshow("Recorder", draw_status(frame, lines, colour))
 
             key = chr(cv2.waitKey(1) & 0xFF)

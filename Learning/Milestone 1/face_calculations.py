@@ -85,3 +85,30 @@ def face_direction_line(landmarks, matrix, width, height):
     # Image y runs downwards but the matrix's y runs upwards, so flip it
     direction = np.array([matrix[0, 2], -matrix[1, 2]])
     return nose, nose + direction * width * 0.2
+
+
+def face_signals(result, width, height):
+    """Return every signal for one frame as a dictionary, or None if no face was found."""
+    if not result.face_landmarks or not result.facial_transformation_matrixes:
+        return None
+    landmarks = result.face_landmarks[0]
+    signals = {}
+    for eye in EYES:
+        iris, corner_a, corner_b = eye_points(landmarks, eye, width, height)
+        lid_pairs = eyelid_points(landmarks, eye, width, height)
+        name = eye.lower()
+        signals[f"{name}_ratio"] = iris_ratio(iris, corner_a, corner_b)
+        signals[f"{name}_up"] = iris_height(iris, corner_a, corner_b)
+        signals[f"{name}_open"] = eye_openness(lid_pairs, corner_a, corner_b)
+    yaw, pitch, roll = head_angles(result.facial_transformation_matrixes[0])
+    signals.update(yaw=yaw, pitch=pitch, roll=roll)
+    return signals
+
+
+def typical_and_spread(values):
+    """Return the median, and half the width of the range holding the middle 80% of values.
+
+    Unlike an average, these are barely affected by a few odd frames such as blinks.
+    """
+    low, middle, high = np.percentile(values, [10, 50, 90])
+    return float(middle), float((high - low) / 2)

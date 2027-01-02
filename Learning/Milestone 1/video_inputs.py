@@ -13,6 +13,7 @@ from face_calculations import (
     iris_height,
     iris_ratio,
 )
+from landmarker_settings import face_landmarker_options
 
 # Colours are blue, green, red in OpenCV
 GREEN = (0, 255, 0)
@@ -122,14 +123,8 @@ def stream_webcam(
 
 if __name__ == "__main__":
     latest = LatestResult()
-    options = mp.tasks.vision.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path="models/face_landmarker.task"),
-        running_mode=mp.tasks.vision.RunningMode.LIVE_STREAM,
-        min_face_detection_confidence = 0.9,
-        min_face_presence_confidence = 0.9,
-        output_face_blendshapes = True,
-        output_facial_transformation_matrixes=True,
-        result_callback=latest.update,
+    options = face_landmarker_options(
+        mp.tasks.vision.RunningMode.LIVE_STREAM, result_callback=latest.update
     )
     with mp.tasks.vision.FaceLandmarker.create_from_options(options) as landmarker:
         stream_webcam(landmarker, latest)
