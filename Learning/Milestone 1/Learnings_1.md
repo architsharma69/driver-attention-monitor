@@ -7,6 +7,15 @@ This function takes live video footage from the laptop camera, and on each frame
     * A line coming out the nose to indicate head angles
     * Head angle and iris position numbers on the top-left
 
+## Goal with milestone 1
+The goal of this milestone is to use MediaPipe to source all the required information for our 3 gaze estimation methods: Geometric, Classifier model and pretrained gaze network.
+
+The output of all 3 is the same: a zone for the gaze of the driver. 
+* A and C simply produce angles (specifically, angular regions of gaze), which are compared with the predetermined angular regions of the different zones in the car, to deduce which zone the driver's gaze is in.
+* B is a classifier which doesnt produce any gaze angles - it is trained to output confidence values in each zone.
+
+An important step in milestone 1 is putting together certain facial landmark information from `MediaPipe` to create new variables - a practice called **feature engineering**. The point is that we can create variables which provide very relevant input data for a classifier model to use. (*For example, if we already know that an estimate of gaze depends on vertical iris position, that should be calculated and passed to the model as one variable, rather than giving it all the eye landmark values and leting it figure it out on its own*)
+
 ## OpenCV learnings
 
 *(In the `stream_webcam()` function)*
