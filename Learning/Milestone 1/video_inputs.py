@@ -1,12 +1,16 @@
 import time
+from collections import deque
 
 import cv2
 import mediapipe as mp
 from face_calculations import (
     EYES,
+    eye_openness,
     eye_points,
+    eyelid_points,
     face_direction_line,
     head_angles,
+    iris_height,
     iris_ratio,
 )
 
@@ -16,18 +20,34 @@ ORANGE = (0, 165, 255)
 BLUE = (255, 100, 0)
 
 
+class FpsCounter:
+    """Measures how often tick() is called, averaged over the last 30 calls."""
+
+    def __init__(self):
+        self.times = deque(maxlen=30)
+        self.fps = 0.0
+
+    def tick(self):
+        self.times.append(time.monotonic())
+        elapsed = self.times[-1] - self.times[0]
+        if elapsed > 0:
+            self.fps = (len(self.times) - 1) / elapsed
+
+
 class LatestResult:
     """Holds the newest result, because MediaPipe delivers it on another thread."""
 
     def __init__(self):
         self.result = None
+        self.counter = FpsCounter()
 
     def update(self, result, output_image, timestamp_ms):
         self.result = result
+        self.counter.tick()
 
 
-def draw_overlay(bgr_frame, result):
-    """Return a mirrored copy of the frame with iris positions and head rotation drawn on it."""
+def draw_overlay(bgr_frame, result, camera_fps, landmarker_fps):
+    """Return a mirrored copy of the frame with the eye and head signals drawn on it."""
     height, width = bgr_frame.shape[:2]
     # Mirror only the display: detection needs the original to keep left and right correct
     display = cv2.flip(bgr_frame, 1)
@@ -37,13 +57,19 @@ def draw_overlay(bgr_frame, result):
     else:
         landmarks = result.face_landmarks[0]
         lines = []
+        openness = {}
         for name in EYES:
             iris, corner_a, corner_b = eye_points(landmarks, name, width, height)
             for point, colour in ((iris, GREEN), (corner_a, ORANGE), (corner_b, ORANGE)):
                 mirrored = (round(width - 1 - point[0]), round(point[1]))
                 cv2.circle(display, mirrored, 3, colour, -1)
             ratio = iris_ratio(iris, corner_a, corner_b)
-            lines.append(f"{name}: x={iris[0]:.0f} y={iris[1]:.0f} ratio={ratio:.2f}")
+            up = iris_height(iris, corner_a, corner_b)
+            lines.append(f"{name}: x={iris[0]:.0f} y={iris[1]:.0f} ratio={ratio:.2f} up={up:+.2f}")
+
+            lid_pairs = eyelid_points(landmarks, name, width, height)
+            openness[name] = eye_openness(lid_pairs, corner_a, corner_b)
+        lines.append(f"Open: right={openness['Right']:.2f} left={openness['Left']:.2f}")
 
         if result.facial_transformation_matrixes:
             matrix = result.facial_transformation_matrixes[0]
@@ -53,6 +79,8 @@ def draw_overlay(bgr_frame, result):
             line = face_direction_line(landmarks, matrix, width, height)
             start, end = ((round(width - 1 - point[0]), round(point[1])) for point in line)
             cv2.line(display, start, end, BLUE, 3)
+
+    lines.append(f"FPS: camera={camera_fps:.0f} landmarker={landmarker_fps:.0f}")
 
     for row, text in enumerate(lines):
         position = (20, 40 + row * 35)
@@ -68,18 +96,23 @@ def stream_webcam(
 ):
     """Creates the video stream and runs face_landmarker on it, along with the callback to draw overlays"""
     cap = cv2.VideoCapture(camera_index)
+    camera_counter = FpsCounter()
     try:
         while cap.isOpened():
             ok, bgr_frame = cap.read()
             if not ok:
                 break
+            camera_counter.tick()
             rgb_frame = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
             timestamp_ms = time.monotonic_ns() // 1_000_000
             face_landmarker.detect_async(mp_image, timestamp_ms)
 
             # Show the frame; press q in the video window to stop
-            cv2.imshow("Webcam", draw_overlay(bgr_frame, latest.result))
+            display = draw_overlay(
+                bgr_frame, latest.result, camera_counter.fps, latest.counter.fps
+            )
+            cv2.imshow("Webcam", display)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
     finally:

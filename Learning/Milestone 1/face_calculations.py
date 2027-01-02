@@ -12,6 +12,11 @@ EYES = {
     "Right": (468, 33, 133),
     "Left": (473, 362, 263),
 }
+# Two (upper lid, lower lid) landmark pairs per eye
+EYELIDS = {
+    "Right": ((160, 144), (158, 153)),
+    "Left": ((385, 380), (387, 373)),
+}
 NOSE_TIP = 1
 
 
@@ -29,6 +34,32 @@ def iris_ratio(iris, corner_a, corner_b):
     """How far along the line from corner_a to corner_b the iris sits (0 to 1)."""
     eye = corner_b - corner_a
     return float(np.dot(iris - corner_a, eye) / np.dot(eye, eye))
+
+
+def iris_height(iris, corner_a, corner_b):
+    """How far the iris sits above (+) or below (-) the line between the eye corners.
+
+    Measured as a fraction of the eye's width. The corners are used instead of the
+    eyelids because the eyelids move with the iris when looking up or down.
+    """
+    eye = corner_b - corner_a
+    # Perpendicular to the eye line, pointing up the face (image y runs downwards)
+    up = np.array([eye[1], -eye[0]])
+    return float(np.dot(iris - corner_a, up) / np.dot(eye, eye))
+
+
+def eyelid_points(landmarks, eye, width, height):
+    """Return two (upper lid, lower lid) point pairs for the "Right" or "Left" eye."""
+    return [
+        tuple(landmark_to_pixels(landmarks[i], width, height) for i in pair)
+        for pair in EYELIDS[eye]
+    ]
+
+
+def eye_openness(lid_pairs, corner_a, corner_b):
+    """Average gap between the eyelids, as a fraction of the eye's width (near 0 = closed)."""
+    gaps = [np.linalg.norm(upper - lower) for upper, lower in lid_pairs]
+    return float(np.mean(gaps) / np.linalg.norm(corner_b - corner_a))
 
 
 def head_angles(matrix):
